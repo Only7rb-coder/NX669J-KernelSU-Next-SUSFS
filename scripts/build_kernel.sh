@@ -56,8 +56,8 @@ if git -C "$KSU_DIR" apply --check "$KSU_54_PATCH" >/dev/null 2>&1; then
   git -C "$KSU_DIR" apply "$KSU_54_PATCH"
 fi
 KSU_54_API_PATCH="$ROOT/patches/0009-kernelsu-next-linux-5.4-apis.patch"
-if git -C "$KSU_DIR" apply --check "$KSU_54_API_PATCH" >/dev/null 2>&1; then
-  git -C "$KSU_DIR" apply "$KSU_54_API_PATCH"
+if git -C "$KSU_DIR" apply --ignore-space-change --ignore-whitespace --check "$KSU_54_API_PATCH" >/dev/null 2>&1; then
+  git -C "$KSU_DIR" apply --ignore-space-change --ignore-whitespace "$KSU_54_API_PATCH"
 fi
 KSU_54_COMPAT_PATCH="$ROOT/patches/0010-kernelsu-next-linux-5.4-compat.patch"
 if git -C "$KSU_DIR" apply --check "$KSU_54_COMPAT_PATCH" >/dev/null 2>&1; then
@@ -122,6 +122,12 @@ make -C "$KERNEL_DIR" O="$OUT_DIR" M="$SUSFS_DIR/kernel/susfs" \
 cp "$OUT_DIR/arch/arm64/boot/Image" "$DIST_DIR/Image"
 cp "$SUSFS_DIR/kernel/susfs/susfs_guard_lkm.ko" "$DIST_DIR/susfs_guard_lkm.ko"
 cp "$OUT_DIR/.config" "$DIST_DIR/kernel.config"
+cp "$OUT_DIR/Module.symvers" "$DIST_DIR/Module.symvers"
+# Retain every in-tree module for the vendor_boot ABI comparison/repack step.
+make -C "$KERNEL_DIR" O="$OUT_DIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+  CLANG_TRIPLE="$CLANG_TRIPLE" CROSS_COMPILE="$CROSS_COMPILE" \
+  CROSS_COMPILE_ARM32="$CROSS_COMPILE_ARM32" HOSTCC="$HOSTCC" \
+  INSTALL_MOD_PATH="$DIST_DIR/modules" modules_install
 {
   printf 'kernel_source='; git -C "$KERNEL_DIR" rev-parse HEAD
   printf 'kernelsu_next='; git -C "$KSU_DIR" rev-parse HEAD

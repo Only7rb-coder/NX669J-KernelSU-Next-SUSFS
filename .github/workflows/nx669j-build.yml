@@ -1,0 +1,101 @@
+name: Build NX669J kernel
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/nx669j-build.yml
+      - .gitmodules
+      - config/**
+      - patches/**
+      - scripts/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nx669j-kernel-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      CLANG_VERSION: clang-r383902b1
+      CLANG_ARCHIVE: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/225d2925136a2268ac95a97db4e90d33043b18b9/clang-r383902b1.tar.gz
+    steps:
+      - name: Check out pinned source and submodules
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache curl flex git kmod libncurses-dev \
+            libssl-dev python3 rsync xz-utils
+
+      - name: Cache Android Clang 11.0.2
+        id: clang-cache
+        uses: actions/cache@v4
+        with:
+          path: toolchain/clang-r383902b1
+          key: nx669j-clang-r383902b1-v1
+
+      - name: Download exact stock compiler
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "toolchain/$CLANG_VERSION"
+          curl -fL --retry 3 --retry-delay 5 "$CLANG_ARCHIVE" -o /tmp/clang.tar.gz
+          tar -xzf /tmp/clang.tar.gz -C "toolchain/$CLANG_VERSION"
+          rm /tmp/clang.tar.gz
+
+      - name: Verify source and compiler revisions
+        run: |
+          set -euo pipefail
+          "toolchain/$CLANG_VERSION/bin/clang" --version
+          git rev-parse HEAD
+          git submodule status
+          test "$(git -C kernel rev-parse HEAD)" = "4c1ad9dc4552e56e43032cc9f218d229298cdf72"
+          test "$(git -C integrations/KernelSU-Next rev-parse HEAD)" = "fd6729bfaaeb2457eda90eba5116f94393742c9e"
+          test "$(git -C integrations/SUSFS-LKM rev-parse HEAD)" = "fd6729bfaaeb2457eda90eba5116f94393742c9e"
+          "toolchain/$CLANG_VERSION/bin/clang" --version | grep -F 'r383902b1'
+
+      - name: Build kernel and SUSFS guard module
+        run: |
+          set -o pipefail
+          BASE_CONFIG="$GITHUB_WORKSPACE/config/nx669j-stock.config" \
+          CLANG_DIR="$GITHUB_WORKSPACE/toolchain/$CLANG_VERSION" \
+          JOBS="$(nproc)" \
+            bash scripts/build_kernel.sh 2>&1 | tee build.log
+
+      - name: Verify build products and KernelSU configuration
+        if: success()
+        run: |
+          set -euo pipefail
+          test -s dist/Image
+          test -s dist/kernel.config
+          test -s dist/Module.symvers
+          test -s dist/susfs_guard_lkm.ko
+          grep -q '^CONFIG_KSU=y$' dist/kernel.config
+          test -d dist/modules/lib/modules
+          {
+            printf 'workflow_run=%s\n' "$GITHUB_RUN_ID"
+            printf 'workflow_commit=%s\n' "$GITHUB_SHA"
+            printf 'runner_os=%s\n' "$RUNNER_OS"
+            printf 'runner_arch=%s\n' "$RUNNER_ARCH"
+          } > dist/github-actions-info.txt
+
+      - name: Upload kernel, modules, configuration, and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nx669j-kernel-${{ github.run_number }}
+          path: |
+            dist/
+            build.log
+          if-no-files-found: warn
+          retention-days: 14
