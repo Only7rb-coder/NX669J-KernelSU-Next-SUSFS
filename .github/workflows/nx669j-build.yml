@@ -95,7 +95,12 @@ jobs:
         with:
           name: nx669j-kernel-${{ github.run_number }}
           path: |
-            dist/
+            dist/Image
+            dist/susfs_guard_lkm.ko
+            dist/kernel.config
+            dist/Module.symvers
+            dist/build-info.txt
+            dist/github-actions-info.txt
             build.log
           if-no-files-found: warn
           retention-days: 14
